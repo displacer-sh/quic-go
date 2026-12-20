@@ -19,6 +19,10 @@ type simLink struct {
 	queue  protocol.ByteCount
 	loss   float64
 	length time.Duration
+	// quiet, if set, is how long the sender first sends one packet every
+	// 50 ms, as a link carrying only keepalives and requests would, before
+	// it always has data. Goodput is measured after it.
+	quiet time.Duration
 }
 
 type simAck struct {
@@ -43,8 +47,11 @@ func (l simLink) run(t *testing.T, makeSender func(*utils.RTTStats, func() monot
 		delivered   protocol.ByteCount
 		largestAck  protocol.PacketNumber = -1
 		pendingLoss []protocol.PacketNumber
+		bulkStart   protocol.ByteCount = -1
 	)
-	end := now.Add(l.length)
+	bulk := now.Add(l.quiet)
+	end := bulk.Add(l.length)
+	var nextQuiet monotime.Time
 	step := 50 * time.Microsecond
 	for now.Before(end) {
 		// acks due
@@ -70,6 +77,14 @@ func (l simLink) run(t *testing.T, makeSender func(*utils.RTTStats, func() monot
 		}
 		// sends
 		for s.CanSend(inFlight) && s.HasPacingBudget(now) {
+			if now.Before(bulk) {
+				if now.Before(nextQuiet) {
+					break
+				}
+				nextQuiet = now.Add(50 * time.Millisecond)
+			} else if delivered > 0 && bulkStart < 0 {
+				bulkStart = delivered
+			}
 			s.OnPacketSent(now, pn, size, true)
 			sentAt[pn] = now
 			inFlight += size
@@ -91,7 +106,7 @@ func (l simLink) run(t *testing.T, makeSender func(*utils.RTTStats, func() monot
 		now = now.Add(step)
 	}
 	t.Logf("sent %d packets, %.2f%% dropped", pn, 100*float64(len(lost))/float64(max(pn, 1)))
-	return float64(delivered) / l.length.Seconds()
+	return float64(delivered-max(bulkStart, 0)) / l.length.Seconds()
 }
 
 func TestBBR_LossyLink_KeepsRate(t *testing.T) {
@@ -105,6 +120,7 @@ func TestBBR_LossyLink_KeepsRate(t *testing.T) {
 		{"clean", simLink{rate: 200 * mbit, rtt: 20 * time.Millisecond, queue: 256 << 10, length: 10 * time.Second}, 0.85, 0.9},
 		{"1% loss", simLink{rate: 200 * mbit, rtt: 20 * time.Millisecond, queue: 256 << 10, loss: 0.01, length: 10 * time.Second}, 0.75, 3},
 		{"shallow queue", simLink{rate: 200 * mbit, rtt: 20 * time.Millisecond, queue: 32 << 10, length: 10 * time.Second}, 0.75, 1.05},
+		{"quiet before a transfer", simLink{rate: 200 * mbit, rtt: 50 * time.Millisecond, queue: 512 << 10, quiet: 5 * time.Second, length: 10 * time.Second}, 0.85, 0.9},
 		{"long path, 0.5% loss", simLink{rate: 100 * mbit, rtt: 80 * time.Millisecond, queue: 512 << 10, loss: 0.005, length: 15 * time.Second}, 0.7, 3},
 	}
 	for _, tt := range tests {

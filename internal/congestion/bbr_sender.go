@@ -49,6 +49,7 @@ type bbrPacket struct {
 	delivered     protocol.ByteCount // c.delivered when it was sent
 	deliveredTime monotime.Time
 	firstSent     monotime.Time
+	appLimited    bool // sent while the sender had less to send than it was allowed
 }
 
 type bbrSender struct {
@@ -67,6 +68,10 @@ type bbrSender struct {
 	deliveredTime monotime.Time
 	firstSent     monotime.Time
 	packets       map[protocol.PacketNumber]bbrPacket
+	// appLimitedUntil, if set, is c.delivered once the packets sent while
+	// the sender ran out of data are delivered: rate samples until then
+	// measure the application, not the path.
+	appLimitedUntil protocol.ByteCount
 
 	// rounds: a round ends when a packet sent after the previous round ended is acked
 	round          uint64
@@ -142,6 +147,12 @@ func (c *bbrSender) SetMaxDatagramSize(s protocol.ByteCount) {
 }
 
 func (c *bbrSender) OnPacketSent(sent monotime.Time, pn protocol.PacketNumber, size protocol.ByteCount, retransmittable bool) {
+	// A full pacing budget with room in the window means nothing was sent
+	// for a while though the path allowed it: the sender ran out of data.
+	if retransmittable && c.inFlight+size < c.cwnd &&
+		c.pacer.Budget(sent, c.pacingRate()) >= c.pacer.maxBurstSize(c.pacingRate()) {
+		c.appLimitedUntil = max(c.delivered+c.inFlight+size, 1)
+	}
 	c.pacer.SentPacket(sent, size, c.pacingRate())
 	if !retransmittable {
 		return
@@ -152,7 +163,8 @@ func (c *bbrSender) OnPacketSent(sent monotime.Time, pn protocol.PacketNumber, s
 	if old, ok := c.packets[pn]; ok { // a packet number reused in another space
 		c.inFlight -= old.size
 	}
-	c.packets[pn] = bbrPacket{sent: sent, size: size, delivered: c.delivered, deliveredTime: c.deliveredTime, firstSent: c.firstSent}
+	c.packets[pn] = bbrPacket{sent: sent, size: size, delivered: c.delivered, deliveredTime: c.deliveredTime,
+		firstSent: c.firstSent, appLimited: c.appLimitedUntil != 0}
 	c.inFlight += size
 }
 
@@ -175,6 +187,9 @@ func (c *bbrSender) OnPacketAcked(pn protocol.PacketNumber, _ protocol.ByteCount
 	c.delivered += p.size
 	c.deliveredTime = now
 	c.firstSent = p.sent
+	if c.appLimitedUntil != 0 && c.delivered > c.appLimitedUntil {
+		c.appLimitedUntil = 0
+	}
 
 	if p.delivered >= c.nextRoundStart {
 		c.round++
@@ -189,7 +204,13 @@ func (c *bbrSender) OnPacketAcked(pn protocol.PacketNumber, _ protocol.ByteCount
 	}
 	interval := max(p.sent.Sub(p.firstSent), now.Sub(p.deliveredTime))
 	if interval > 0 && interval >= c.minRTT/2 {
-		c.bw.update(c.round, bandwidthFromDelta(c.delivered-p.delivered, interval))
+		// An app-limited sample only counts when it beats the estimate.
+		if bw := bandwidthFromDelta(c.delivered-p.delivered, interval); !p.appLimited || bw >= c.bw.max() {
+			c.bw.update(c.round, bw)
+		}
+	}
+	if !p.appLimited {
+		c.checkFullPipe()
 	}
 	c.updateModel(now)
 	c.updateCwnd(p.size)

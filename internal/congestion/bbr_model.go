@@ -58,7 +58,6 @@ func (c *bbrSender) pacingRate() bandwidth {
 
 // updateModel moves between BBR's modes after an ack.
 func (c *bbrSender) updateModel(now monotime.Time) {
-	c.checkFullPipe()
 	switch c.mode {
 	case bbrStartup:
 		if c.filledPipe {
