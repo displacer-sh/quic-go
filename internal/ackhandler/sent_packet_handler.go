@@ -74,6 +74,8 @@ func (p *handshakePacketNumbers) Highest() protocol.PacketNumber {
 }
 
 type sentPacketHandler struct {
+	opts sentPacketHandlerOptions
+
 	// Packet numbers and their history are shared across encryption levels.
 	// ACK processing and loss detection still use the state for each space.
 	pns  *packetNumberGenerator
@@ -151,10 +153,16 @@ func NewSentPacketHandler(
 	pers protocol.Perspective,
 	qlogger qlogwriter.Recorder,
 	logger utils.Logger,
+	opts ...SentPacketHandlerOption,
 ) SentPacketHandler {
-	congestion := congestion.NewRenoSender(rttStats, initialMaxDatagramSize, qlogger)
+	var o sentPacketHandlerOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
+	congestion := o.newCongestion(rttStats, initialMaxDatagramSize, qlogger)
 
 	h := &sentPacketHandler{
+		opts:                           o,
 		peerCompletedAddressValidation: pers == protocol.PerspectiveServer,
 		peerAddressValidated:           pers == protocol.PerspectiveClient || clientAddressValidated,
 		pns:                            newPacketNumberGenerator(initialPN, skipPacketInitialPeriod, skipPacketMaxPeriod),
@@ -1272,7 +1280,7 @@ func (h *sentPacketHandler) MigratedPath(now monotime.Time, initialMaxDatagramSi
 	for pn := range h.hist.PathProbes() {
 		h.hist.RemovePathProbe(pn)
 	}
-	h.congestion = congestion.NewRenoSender(h.rttStats, initialMaxDatagramSize, h.qlogger)
+	h.congestion = h.opts.newCongestion(h.rttStats, initialMaxDatagramSize, h.qlogger)
 	h.connStats.CongestionWindow.Store(uint64(h.congestion.GetCongestionWindow()))
 	if h.ecnTracker != nil {
 		h.ecnTracker.MigratedPath(oldPathDrainTime)

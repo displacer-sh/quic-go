@@ -179,6 +179,7 @@ type Conn struct {
 	mtuDiscoverer *mtuFinder // initialized after the first write at the configured Initial size
 
 	maxPayloadSizeEstimate atomic.Uint32
+	resetPathMTU           atomic.Bool
 
 	cryptoStreamHandler cryptoStreamHandler
 
@@ -330,6 +331,7 @@ var newConnection = func(
 		s.perspective,
 		s.qlogger,
 		s.logger,
+		s.config.sentPacketHandlerOptions()...,
 	)
 	s.maxPayloadSizeEstimate.Store(uint32(estimateMaxPayloadSize(s.config.initialPacketSize())))
 	statelessResetToken := statelessResetter.GetStatelessResetToken(srcConnID)
@@ -467,6 +469,7 @@ var newClientConnection = func(
 		s.perspective,
 		s.qlogger,
 		s.logger,
+		s.config.sentPacketHandlerOptions()...,
 	)
 	s.maxPayloadSizeEstimate.Store(uint32(estimateMaxPayloadSize(s.config.initialPacketSize())))
 	params := &wire.TransportParameters{
@@ -2569,6 +2572,9 @@ func (c *Conn) maxMTU() protocol.ByteCount {
 
 func (c *Conn) triggerSending(now monotime.Time) error {
 	c.pacingDeadline = 0
+	if c.resetPathMTU.Swap(false) {
+		c.restartPathMTUDiscovery(now)
+	}
 
 	sendMode := c.sentPacketHandler.SendMode(now)
 	switch sendMode {
