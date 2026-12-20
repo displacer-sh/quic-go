@@ -35,3 +35,12 @@ func (c *Config) sentPacketHandlerOptions() []ackhandler.SentPacketHandlerOption
 	}
 	return nil
 }
+
+// onAppLimited tells the congestion controller, if it wants to know, that
+// the connection had nothing to send though it was allowed to: what it
+// delivers until then measures the application, not the path.
+func (c *Conn) onAppLimited() {
+	if a, ok := c.sentPacketHandler.(interface{ OnAppLimited() }); ok {
+		a.OnAppLimited()
+	}
+}

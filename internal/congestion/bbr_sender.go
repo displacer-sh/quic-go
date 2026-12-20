@@ -33,6 +33,12 @@ const (
 	// Startup sending at nearly three times the rate it delivered.
 	bbrLossThresh = 0.02
 	bbrLossEvents = 8
+	// bbrPacingBurst is how far the pacer may catch up after a late
+	// timer. BBR sets its rate from what was delivered, so a pacer that
+	// loses the time its timer fired late holds the rate where those
+	// losses cancel each probe for more, a few MB/s on a busy machine
+	// whose timers fire milliseconds late.
+	bbrPacingBurst = 5 * time.Millisecond
 	// bbrDefaultRTT stands in for the round trip until there is a sample.
 	bbrDefaultRTT = 100 * time.Millisecond
 )
@@ -117,7 +123,7 @@ func NewBBRSender(rttStats *utils.RTTStats, initialMaxDatagramSize protocol.Byte
 func newBBRSender(rttStats *utils.RTTStats, mds protocol.ByteCount, qlogger qlogwriter.Recorder, now func() monotime.Time) *bbrSender {
 	c := &bbrSender{
 		rttStats:        rttStats,
-		pacer:           newPacer(mds),
+		pacer:           &pacer{maxDatagramSize: mds, burst: bbrPacingBurst},
 		maxDatagramSize: mds,
 		now:             now,
 		cwnd:            initialCongestionWindow * mds,
@@ -157,12 +163,6 @@ func (c *bbrSender) SetMaxDatagramSize(s protocol.ByteCount) {
 }
 
 func (c *bbrSender) OnPacketSent(sent monotime.Time, pn protocol.PacketNumber, size protocol.ByteCount, retransmittable bool) {
-	// A full pacing budget with room in the window means nothing was sent
-	// for a while though the path allowed it: the sender ran out of data.
-	if retransmittable && c.inFlight+size < c.cwnd &&
-		c.pacer.Budget(sent, c.pacingRate()) >= c.pacer.maxBurstSize(c.pacingRate()) {
-		c.appLimitedUntil = max(c.delivered+c.inFlight+size, 1)
-	}
 	c.pacer.SentPacket(sent, size, c.pacingRate())
 	if !retransmittable {
 		return
@@ -176,6 +176,14 @@ func (c *bbrSender) OnPacketSent(sent monotime.Time, pn protocol.PacketNumber, s
 	c.packets[pn] = bbrPacket{sent: sent, size: size, delivered: c.delivered, deliveredTime: c.deliveredTime,
 		firstSent: c.firstSent, appLimited: c.appLimitedUntil != 0}
 	c.inFlight += size
+}
+
+// OnAppLimited marks what's in flight, and what's sent until it's
+// delivered, as sent while the sender had nothing more to send.
+func (c *bbrSender) OnAppLimited() {
+	if c.inFlight < c.cwnd {
+		c.appLimitedUntil = max(c.delivered+c.inFlight, 1)
+	}
 }
 
 // OnCongestionEvent forgets a lost packet. BBR doesn't cut its rate for it.

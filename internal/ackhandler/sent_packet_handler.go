@@ -1288,3 +1288,11 @@ func (h *sentPacketHandler) MigratedPath(now monotime.Time, initialMaxDatagramSi
 	h.qlogRecoveryParametersSet(true)
 	h.setLossDetectionTimer(now)
 }
+
+// OnAppLimited passes on that the connection ran out of data to send, to a
+// congestion controller that measures delivery rates.
+func (h *sentPacketHandler) OnAppLimited() {
+	if a, ok := h.congestion.(interface{ OnAppLimited() }); ok {
+		a.OnAppLimited()
+	}
+}

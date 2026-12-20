@@ -20,11 +20,14 @@ type pacer struct {
 	budgetAtLastSent protocol.ByteCount
 	maxDatagramSize  protocol.ByteCount
 	lastSentTime     monotime.Time
+	// burst is how much sending time the budget may hold
+	burst time.Duration
 }
 
 func newPacer(maxDatagramSize protocol.ByteCount) *pacer {
 	return &pacer{
 		maxDatagramSize: maxDatagramSize,
+		burst:           minPacingDelay + protocol.TimerGranularity,
 	}
 }
 
@@ -56,7 +59,7 @@ func (p *pacer) Budget(now monotime.Time, rate bandwidth) protocol.ByteCount {
 
 func (p *pacer) maxBurstSize(rate bandwidth) protocol.ByteCount {
 	return max(
-		p.timeScaledBandwidth(minPacingDelay+protocol.TimerGranularity, rate),
+		p.timeScaledBandwidth(p.burst, rate),
 		maxBurstSizePackets*p.maxDatagramSize,
 	)
 }

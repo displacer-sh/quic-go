@@ -89,6 +89,9 @@ func (l simLink) run(t *testing.T, makeSender func(*utils.RTTStats, func() monot
 		for s.CanSend(inFlight) && s.HasPacingBudget(now) {
 			if now.Before(bulk) {
 				if now.Before(nextQuiet) {
+					if a, ok := s.(interface{ OnAppLimited() }); ok {
+						a.OnAppLimited()
+					}
 					break
 				}
 				nextQuiet = now.Add(50 * time.Millisecond)
