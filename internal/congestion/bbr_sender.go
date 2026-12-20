@@ -26,6 +26,13 @@ const (
 	bbrMinCwndPackets   = 4
 	bbrFullBwGrowth     = 1.25
 	bbrFullBwRounds     = 3
+	// A round that loses more than bbrLossThresh of what it sent, in at
+	// least bbrLossEvents packets, is too much (BBR v2's rule): Startup
+	// ends, and ProbeBW stops probing up. Without it, a bottleneck that
+	// drops rather than queues (a receiver falling behind, a policer) left
+	// Startup sending at nearly three times the rate it delivered.
+	bbrLossThresh = 0.02
+	bbrLossEvents = 8
 	// bbrDefaultRTT stands in for the round trip until there is a sample.
 	bbrDefaultRTT = 100 * time.Millisecond
 )
@@ -76,6 +83,9 @@ type bbrSender struct {
 	// rounds: a round ends when a packet sent after the previous round ended is acked
 	round          uint64
 	nextRoundStart protocol.ByteCount
+	// this round's deliveries and losses
+	roundDelivered, roundLost protocol.ByteCount
+	roundLosses               int
 
 	bw bwFilter // max delivery rate over bbrBwRounds rounds
 
@@ -173,6 +183,8 @@ func (c *bbrSender) OnCongestionEvent(pn protocol.PacketNumber) {
 	if p, ok := c.packets[pn]; ok {
 		delete(c.packets, pn)
 		c.inFlight -= p.size
+		c.roundLost += p.size
+		c.roundLosses++
 	}
 }
 
@@ -191,7 +203,9 @@ func (c *bbrSender) OnPacketAcked(pn protocol.PacketNumber, _ protocol.ByteCount
 		c.appLimitedUntil = 0
 	}
 
+	c.roundDelivered += p.size
 	if p.delivered >= c.nextRoundStart {
+		c.endRound(now)
 		c.round++
 		c.nextRoundStart = c.delivered
 	}

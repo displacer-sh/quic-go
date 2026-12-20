@@ -107,6 +107,22 @@ func (c *bbrSender) enterProbeRTT(monotime.Time) {
 	c.maybeQlogStateChange(qlog.CongestionStateRecovery)
 }
 
+// endRound looks at the round's loss and starts counting the next one.
+func (c *bbrSender) endRound(now monotime.Time) {
+	lost, total, n := c.roundLost, c.roundLost+c.roundDelivered, c.roundLosses
+	c.roundLost, c.roundDelivered, c.roundLosses = 0, 0, 0
+	if n < bbrLossEvents || total == 0 || float64(lost) <= bbrLossThresh*float64(total) {
+		return
+	}
+	switch {
+	case !c.filledPipe:
+		c.filledPipe = true
+	case c.mode == bbrProbeBW && bbrPacingCycle[c.cycleIndex] > 1:
+		c.cycleIndex = (c.cycleIndex + 1) % len(bbrPacingCycle) // on to draining
+		c.cycleStart = now
+	}
+}
+
 // checkFullPipe ends Startup once the bandwidth has grown by less than 25%
 // for bbrFullBwRounds rounds in a row.
 func (c *bbrSender) checkFullPipe() {
