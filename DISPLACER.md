@@ -14,7 +14,7 @@ branched from, and nothing else:
   bandwidth it measures instead. The simulation in
   `internal/congestion/bbr_sender_test.go` shows the difference: at 1%
   loss on a 200 Mbit/s, 20 ms path, BBR moves 196 Mbit/s and Reno 10.
-  Beyond BBR v1 it takes v2's rule that a round losing more than 2% ends
+  Beyond BBR v1 it takes v2's rule that a round losing more than 5% (v2 says 2%) ends
   Startup or a probe, its pacer catches up after a late timer by up to
   5 ms, and the connection tells it when it runs out of data
   (`OnAppLimited`), so samples from a quiet link don't end Startup.

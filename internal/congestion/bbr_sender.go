@@ -27,11 +27,15 @@ const (
 	bbrFullBwGrowth     = 1.25
 	bbrFullBwRounds     = 3
 	// A round that loses more than bbrLossThresh of what it sent, in at
-	// least bbrLossEvents packets, is too much (BBR v2's rule): Startup
-	// ends, and ProbeBW stops probing up. Without it, a bottleneck that
-	// drops rather than queues (a receiver falling behind, a policer) left
-	// Startup sending at nearly three times the rate it delivered.
-	bbrLossThresh = 0.02
+	// least bbrLossEvents packets, is too much (BBR v2's rule, with v2's
+	// 2% raised to 5%): Startup ends, and ProbeBW stops probing up.
+	// Without it, a bottleneck that drops rather than queues (a receiver
+	// falling behind, a policer) left Startup sending at nearly three
+	// times the rate it delivered. At 2%, a path that drops 5% of packets
+	// at random ended every probe and ran a third slower in displacer's
+	// lab; at 5% and 10% a shallow bottleneck and a clean path did no
+	// worse, and with no rule at all both did.
+	bbrLossThresh = 0.05
 	bbrLossEvents = 8
 	// bbrPacingBurst is how far the pacer may catch up after a late
 	// timer. BBR sets its rate from what was delivered, so a pacer that
